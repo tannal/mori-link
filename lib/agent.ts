@@ -138,11 +138,28 @@ export function rehearsal(text: string) {
 }
 export function intro(card: Card, p: Person) {
   const match = shared(card, p);
+  if (match.includes("求职搭子"))
+    return (
+      "你们都在找求职搭子。" +
+      (match.length > 1
+        ? "共同方向或目标有" +
+          match.filter((x) => x !== "求职搭子").join("、") +
+          "。"
+        : "可以先交换各自的求职目标。")
+    );
   return match.length
     ? "你们都喜欢" + match.join("、") + "。可以从最近的一次体验聊起。"
     : "你们的兴趣各有不同，试试交换一件最近让自己开心的小事。";
 }
 export function opener(card: Card, p: Person) {
+  const common = shared(card, p);
+  if (common.includes("求职搭子")) {
+    if (common.includes("简历互评"))
+      return "嗨！要不要各选一段去掉个人信息的项目经历，给对方一条修改建议？";
+    if (common.includes("模拟面试"))
+      return "嗨！要不要一起练 15 分钟面试？我们轮流做一分钟自我介绍，再互相追问一个项目细节。";
+    return "嗨！你最近在看哪类岗位？我想交换一下各自筛选岗位的方法。";
+  }
   const t = shared(card, p)[0] || p.tags[0];
   const prompts: Record<string, string> = {
     摄影: "如果只能选一张最近拍的照片，你会选哪一张？",
@@ -182,12 +199,10 @@ export async function deep(
         max_tokens: 900,
         messages: [
           { role: "system", content: system },
-          ...msgs
-            .slice(-24)
-            .map((m) => ({
-              role: m.mine ? "user" : "assistant",
-              content: m.text,
-            })),
+          ...msgs.slice(-24).map((m) => ({
+            role: m.mine ? "user" : "assistant",
+            content: m.text,
+          })),
         ],
       }),
       signal: signal

@@ -34,8 +34,22 @@ export function affinity(a: Card, b: Card) {
     );
   const x = terms(a.bio),
     y = terms(b.bio);
+  const common = shared(a, b);
+  const sameTrack =
+    common.includes("求职搭子") &&
+    common.some((t) =>
+      [
+        "半导体",
+        "教育",
+        "货运与客运",
+        "跨境电商",
+        "外语人文艺术",
+        "工业供应链与出口",
+      ].includes(t),
+    );
   return (
-    shared(a, b).length * 3 +
+    (sameTrack ? 6 : 0) +
+    common.length * 3 +
     [...x].filter((t) => y.has(t)).length /
       Math.sqrt((x.size || 1) * (y.size || 1))
   );

@@ -54,3 +54,22 @@ test("approved cards only, affinity, mutual consent, isolation, pause and block"
   await call("B", "read", { peer: a }, 403);
   await call("A", "send", { peer, text: "no" }, 403);
 });
+test("students see other study partners by default, not unrelated social cards", async () => {
+  const card = {
+    name: "student",
+    art: 1,
+    bio: "一起练习",
+    tags: ["求职搭子", "模拟面试", "半导体"],
+  };
+  const one = await call("student", "publish", { card });
+  assert.equal(one.people.length, 0);
+  const two = await call("partner", "publish", {
+    card: { ...card, name: "partner" },
+  });
+  assert.deepEqual(
+    two.people.map((p) => p.name),
+    ["student"],
+  );
+  const other = await call("C", "feed");
+  assert.ok(!other.people.some((p) => p.name === "partner"));
+});

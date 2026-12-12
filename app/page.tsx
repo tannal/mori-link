@@ -1,6 +1,7 @@
 "use client";
 import { useState, useRef, useEffect, type ReactNode } from "react";
 import {
+  GraduationCap,
   PanelLeft,
   SquarePen,
   Search,
@@ -35,6 +36,7 @@ import {
   Sun,
   Mountain,
 } from "lucide-react";
+import Campus, { type Goal } from "./campus";
 import { Mori, Avatar, Whale } from "./art";
 import {
   credential,
@@ -59,7 +61,7 @@ import {
   subjects,
 } from "../lib/agent";
 
-type Account = { key: string; token: string; vault: CryptoKey };
+type Account = { key: string; token: string; vault: CryptoKey; initial?: Feed };
 type Thread = { id: string; title: string; messages: Msg[] };
 type Dialog =
   | "match"
@@ -149,7 +151,7 @@ function Workspace({
   sign: (a: Account | null) => void;
 }) {
   const [feed, setFeed] = useState<Feed>(
-    account ? { active: false, people: [] } : demo,
+    account ? account.initial || { active: false, people: [] } : demo,
   );
   const [threads, setThreads] = useState<Thread[]>(
     account ? [] : initialThreads,
@@ -163,7 +165,7 @@ function Workspace({
   const [tid, select] = useState(""),
     [peer, chat] = useState("");
   const [draft, write] = useState(""),
-    [modal, show] = useState<Dialog>(""),
+    [modal, show] = useState<Dialog>(account?.initial ? "match" : ""),
     [menu, toggle] = useState("");
   const [closed, collapse] = useState(false),
     [mobile, drawer] = useState(false);
@@ -179,6 +181,61 @@ function Workspace({
     [reason, suggest] = useState<{ id: string; why: string } | null>(null);
   const [recording, listen] = useState(false),
     [ready, loaded] = useState(false);
+  const [campus, setCampus] = useState(false);
+  const [goal, setGoal] = useState<Goal | null>(null);
+  const [hasDevice, deviceAvailable] = useState(false);
+  useEffect(() => {
+    const update = () => setCampus(location.hash.startsWith("#campus"));
+    update();
+    try {
+      deviceAvailable(!!localStorage.getItem("mori.device.v1"));
+    } catch {}
+    window.addEventListener("hashchange", update);
+    return () => window.removeEventListener("hashchange", update);
+  }, []);
+  function leaveCampus() {
+    if (location.hash.startsWith("#campus"))
+      history.replaceState(null, "", location.pathname + location.search);
+    setCampus(false);
+  }
+  function startCampus() {
+    if (loading) return;
+    voice.current?.abort();
+    drawer(false);
+    location.hash = "campus";
+    setCampus(true);
+  }
+  function findPartner(g: Goal) {
+    open("card");
+    setGoal(g);
+    edit({
+      name:
+        feed.card && token
+          ? me.name
+          : "同学" + crypto.getRandomValues(new Uint16Array(1))[0],
+      art: feed.card && token ? me.art : Math.floor(Math.random() * 8),
+      bio:
+        "正在准备深圳的" +
+        g.sector +
+        "岗位，想找同方向的同学一起" +
+        g.task +
+        "。可以先约 15 分钟，互相提一个问题。",
+      tags: ["求职搭子", g.sector, g.task],
+    });
+  }
+  async function practice(text: string) {
+    if (loading) return toast("请先等待当前操作完成。");
+    if (!key) {
+      try {
+        await navigator.clipboard.writeText(text);
+        toast("面试提示词已复制，可粘贴到你使用的 AI 对话中。");
+        return;
+      } catch {}
+    }
+    if (loading) return;
+    navigate();
+    write(text);
+  }
   const [offline, failed] = useState(false);
   const [verified, verify] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null),
@@ -371,6 +428,7 @@ function Workspace({
       suggest(null);
     }
     if (name === "card") edit({ ...me });
+    setGoal(null);
   }
   function navigate(id = "", person = "") {
     if (loading) {
@@ -378,6 +436,7 @@ function Workspace({
       return;
     }
     voice.current?.abort();
+    leaveCampus();
     select(id);
     chat(person);
     write("");
@@ -400,6 +459,32 @@ function Workspace({
     } finally {
       busy("");
     }
+  }
+  async function device(publish: boolean) {
+    const id = "mori.device.v1";
+    if (!crypto.subtle) throw Error("请使用 HTTPS 或 localhost 访问。");
+    let seed = localStorage.getItem(id);
+    if (!seed) {
+      if (!publish) throw Error("没有找到本机身份。");
+      seed = crypto.randomUUID() + crypto.randomUUID();
+      localStorage.setItem(id, seed);
+    }
+    const token = await credential(seed, location.origin);
+    const vault = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(
+        (await credential(seed, location.origin + "/vault")).slice(0, 32),
+      ),
+      "AES-GCM",
+      false,
+      ["encrypt", "decrypt"],
+    );
+    const initial = await request(
+      token,
+      publish ? "publish" : "feed",
+      publish ? { card: form } : {},
+    );
+    sign({ key: "", token, vault, initial });
   }
   function connect() {
     work("connect", async () => {
@@ -497,6 +582,7 @@ function Workspace({
         (!form.name.trim() || !form.bio.trim() || !form.tags.length)
       )
         throw new Error("请填写昵称、简介和至少一个兴趣。");
+      if (goal && !pause && !token) return device(true);
       revision.current++;
       const next: Feed = token
         ? await request(
@@ -582,6 +668,7 @@ function Workspace({
       ) {
         voice.current?.abort();
         open("");
+        leaveCampus();
         chat(p.id);
         select("");
         write(opener(me, p));
@@ -781,7 +868,7 @@ function Workspace({
         <div className="scroller">
           <nav>
             <button
-              className={"item " + (home ? "active" : "")}
+              className={"item " + (home && !campus ? "active" : "")}
               onClick={() => navigate()}
             >
               <SquarePen />
@@ -790,6 +877,13 @@ function Workspace({
             <button className="item" onClick={() => open("search")}>
               <Search />
               搜索对话
+            </button>
+            <button
+              className={"item " + (campus ? "active" : "")}
+              onClick={startCampus}
+            >
+              <GraduationCap />
+              校园求职
             </button>
             <button className="item" onClick={() => open("match")}>
               <Orbit className="purple" />
@@ -819,7 +913,7 @@ function Workspace({
           <Avatar art={me.art} />
           <div>
             <b>{me.name}</b>
-            <small>{key ? "个人空间" : "体验模式"}</small>
+            <small>{key ? "个人空间" : token ? "本机身份" : "体验模式"}</small>
           </div>
           <Settings2 />
         </button>
@@ -841,7 +935,12 @@ function Workspace({
             >
               <Menu />
             </button>
-            {current ? (
+            {campus ? (
+              <>
+                <strong>校园求职</strong>
+                <span className="private row">深圳</span>
+              </>
+            ) : current ? (
               <>
                 <Avatar art={current.art} />
                 <b className="truncate">{current.name}</b>
@@ -906,240 +1005,254 @@ function Workspace({
         {offline && (
           <div className="offline">暂时无法同步好友消息，正在重试…</div>
         )}
-        {!home && (
-          <section className="conversation">
-            <div className="column">
-              {current && (
-                <div className="intro">
-                  <Avatar art={current.art} />
-                  <h2>{current.name}</h2>
-                  <p>{current.bio}</p>
-                  <span>
-                    <Sparkles />
-                    {intro(me, current)}
-                  </span>
-                </div>
-              )}
-              {messages.map((m, i) => (
-                <div
-                  key={m.id || i}
-                  className={"message " + (m.mine ? "mine" : "theirs")}
-                >
-                  {!m.mine &&
-                    (current ? <Avatar art={current.art} /> : <Mori />)}
-                  <div className="copy">
-                    <div className="bubble">{m.text}</div>
-                    {!!current && m.time ? (
-                      <small>
-                        {new Date(m.time).toLocaleTimeString("zh-CN", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </small>
-                    ) : (
-                      !m.mine && (
-                        <button
-                          title="复制"
-                          onClick={() =>
-                            navigator.clipboard
-                              .writeText(m.text)
-                              .then(() => toast("已复制"))
-                              .catch(() => toast("请手动选择并复制"))
-                          }
-                        >
-                          <Copy />
-                        </button>
-                      )
-                    )}
-                  </div>
-                </div>
-              ))}
-              {loading === "send" && !current && (
-                <div className="message row">
-                  <Mori />
-                  正在思考{btnWait}
-                </div>
-              )}
-              {!key && (
-                <div className="demoText">
-                  体验模式 ·{" "}
-                  {current
-                    ? "联系人和回复均为模拟"
-                    : "当前使用本地示例回复，连接 DeepSeek 开始真实对话"}
-                </div>
-              )}
-              <div ref={end} />
-            </div>
-          </section>
-        )}
-        <section className={home ? "start" : "bottom"}>
-          <div className="column">
-            {home && (
-              <>
-                <Mori hero />
-                <h1>嗨，今天想聊点什么？</h1>
-              </>
-            )}
-            <div className="composer">
-              <textarea
-                ref={field}
-                rows={1}
-                value={draft}
-                maxLength={current ? 2000 : 8000}
-                placeholder={
-                  current
-                    ? "给 " + current.name + " 发消息…"
-                    : recording
-                      ? "正在聆听…"
-                      : "和 Mori 聊聊，或说说你想认识什么样的人…"
-                }
-                aria-label="消息"
-                onChange={(e) => write(e.target.value)}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    !e.shiftKey &&
-                    !e.nativeEvent.isComposing
-                  ) {
-                    e.preventDefault();
-                    send();
-                  }
-                }}
-              />
-              <div className="row between bar">
-                <div className="row leftbar">
-                  <div className="relative">
-                    <button
-                      className="icon add"
-                      aria-label="添加"
-                      onClick={(e) => popup(e, "plus")}
+        {campus ? (
+          <Campus
+            scope="mori.campus.v1"
+            ask={practice}
+            pair={findPartner}
+            connected={!!key}
+            notify={toast}
+          />
+        ) : (
+          <>
+            {!home && (
+              <section className="conversation">
+                <div className="column">
+                  {current && (
+                    <div className="intro">
+                      <Avatar art={current.art} />
+                      <h2>{current.name}</h2>
+                      <p>{current.bio}</p>
+                      <span>
+                        <Sparkles />
+                        {intro(me, current)}
+                      </span>
+                    </div>
+                  )}
+                  {messages.map((m, i) => (
+                    <div
+                      key={m.id || i}
+                      className={"message " + (m.mine ? "mine" : "theirs")}
                     >
-                      <Plus />
-                    </button>
-                    {menu === "plus" && (
-                      <div className="menu up">
-                        <button onClick={() => upload.current?.click()}>
-                          <FileText />
-                          导入文本
-                        </button>
-                        <button onClick={() => open("card")}>
-                          <UserRound />
-                          我的匹配卡
-                        </button>
-                        <button onClick={() => open("friends")}>
-                          <UsersRound />
-                          我的好友
-                        </button>
+                      {!m.mine &&
+                        (current ? <Avatar art={current.art} /> : <Mori />)}
+                      <div className="copy">
+                        <div className="bubble">{m.text}</div>
+                        {!!current && m.time ? (
+                          <small>
+                            {new Date(m.time).toLocaleTimeString("zh-CN", {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </small>
+                        ) : (
+                          !m.mine && (
+                            <button
+                              title="复制"
+                              onClick={() =>
+                                navigator.clipboard
+                                  .writeText(m.text)
+                                  .then(() => toast("已复制"))
+                                  .catch(() => toast("请手动选择并复制"))
+                              }
+                            >
+                              <Copy />
+                            </button>
+                          )
+                        )}
                       </div>
-                    )}
-                    <input
-                      ref={upload}
-                      type="file"
-                      hidden
-                      accept=".txt,.md"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        e.target.value = "";
-                        if (!file) return;
-                        if (file.size > 32000)
-                          return toast("文件过大，请选择较短的文本。");
-                        const text = await file.text();
-                        if (
-                          text.length + draft.length >
-                          (current ? 2000 : 8000)
-                        )
-                          return toast("内容超过输入长度，请分段粘贴。");
-                        write(draft + text);
-                        field.current?.focus();
-                      }}
-                    />
-                  </div>
-                  <button
-                    className="matchBtn row"
-                    disabled={waiting}
-                    onClick={() => (current ? greet(current) : open("card"))}
-                  >
-                    {loading === "greet" ? btnWait : <Sparkles />}
-                    {current ? "帮我破冰" : "帮我匹配"}
-                  </button>
+                    </div>
+                  ))}
+                  {loading === "send" && !current && (
+                    <div className="message row">
+                      <Mori />
+                      正在思考{btnWait}
+                    </div>
+                  )}
+                  {!key && !(current && token) && (
+                    <div className="demoText">
+                      体验模式 ·{" "}
+                      {current
+                        ? "联系人和回复均为模拟"
+                        : "当前使用本地示例回复，连接 DeepSeek 开始真实对话"}
+                    </div>
+                  )}
+                  <div ref={end} />
                 </div>
-                <div className="row rightbar">
-                  {!current && (
-                    <div className="relative">
+              </section>
+            )}
+            <section className={home ? "start" : "bottom"}>
+              <div className="column">
+                {home && (
+                  <>
+                    <Mori hero />
+                    <h1>嗨，今天想聊点什么？</h1>
+                  </>
+                )}
+                <div className="composer">
+                  <textarea
+                    ref={field}
+                    rows={1}
+                    value={draft}
+                    maxLength={current ? 2000 : 8000}
+                    placeholder={
+                      current
+                        ? "给 " + current.name + " 发消息…"
+                        : recording
+                          ? "正在聆听…"
+                          : "和 Mori 聊聊，或说说你想认识什么样的人…"
+                    }
+                    aria-label="消息"
+                    onChange={(e) => write(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === "Enter" &&
+                        !e.shiftKey &&
+                        !e.nativeEvent.isComposing
+                      ) {
+                        e.preventDefault();
+                        send();
+                      }
+                    }}
+                  />
+                  <div className="row between bar">
+                    <div className="row leftbar">
+                      <div className="relative">
+                        <button
+                          className="icon add"
+                          aria-label="添加"
+                          onClick={(e) => popup(e, "plus")}
+                        >
+                          <Plus />
+                        </button>
+                        {menu === "plus" && (
+                          <div className="menu up">
+                            <button onClick={() => upload.current?.click()}>
+                              <FileText />
+                              导入文本
+                            </button>
+                            <button onClick={() => open("card")}>
+                              <UserRound />
+                              我的匹配卡
+                            </button>
+                            <button onClick={() => open("friends")}>
+                              <UsersRound />
+                              我的好友
+                            </button>
+                          </div>
+                        )}
+                        <input
+                          ref={upload}
+                          type="file"
+                          hidden
+                          accept=".txt,.md"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!file) return;
+                            if (file.size > 32000)
+                              return toast("文件过大，请选择较短的文本。");
+                            const text = await file.text();
+                            if (
+                              text.length + draft.length >
+                              (current ? 2000 : 8000)
+                            )
+                              return toast("内容超过输入长度，请分段粘贴。");
+                            write(draft + text);
+                            field.current?.focus();
+                          }}
+                        />
+                      </div>
                       <button
-                        className="model row"
-                        aria-label="选择模型"
-                        onClick={(e) => popup(e, "model")}
+                        className="matchBtn row"
+                        disabled={waiting}
+                        onClick={() =>
+                          current ? greet(current) : open("card")
+                        }
                       >
-                        <Whale />
-                        <span>{models[model][1]}</span>
-                        <ChevronDown />
+                        {loading === "greet" ? btnWait : <Sparkles />}
+                        {current ? "帮我破冰" : "帮我匹配"}
                       </button>
-                      {menu === "model" && (
-                        <div className="menu up right">
-                          {models.map((m, i) => (
-                            <button key={m[0]} onClick={() => setModel(i)}>
-                              <Whale />
-                              {m[1]}
-                              {i === model && <Check />}
-                            </button>
-                          ))}
-                          {!key && (
-                            <button onClick={() => open("key")}>
-                              <KeyRound />
-                              连接后启用
-                            </button>
+                    </div>
+                    <div className="row rightbar">
+                      {!current && (
+                        <div className="relative">
+                          <button
+                            className="model row"
+                            aria-label="选择模型"
+                            onClick={(e) => popup(e, "model")}
+                          >
+                            <Whale />
+                            <span>{models[model][1]}</span>
+                            <ChevronDown />
+                          </button>
+                          {menu === "model" && (
+                            <div className="menu up right">
+                              {models.map((m, i) => (
+                                <button key={m[0]} onClick={() => setModel(i)}>
+                                  <Whale />
+                                  {m[1]}
+                                  {i === model && <Check />}
+                                </button>
+                              ))}
+                              {!key && (
+                                <button onClick={() => open("key")}>
+                                  <KeyRound />
+                                  连接后启用
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
                       )}
+                      <button
+                        className={"icon " + (recording ? "danger" : "")}
+                        aria-label="语音输入"
+                        onClick={mic}
+                      >
+                        <Mic />
+                      </button>
+                      {loading === "send" && !current ? (
+                        <button
+                          className="send"
+                          aria-label="停止生成"
+                          onClick={() => abort.current?.abort()}
+                        >
+                          <Square fill="white" size={15} />
+                        </button>
+                      ) : (
+                        <button
+                          className={"send " + (draft.trim() ? "filled" : "")}
+                          aria-label="发送"
+                          disabled={!draft.trim() || waiting || !ready}
+                          onClick={() => send()}
+                        >
+                          <ArrowUp />
+                        </button>
+                      )}
                     </div>
-                  )}
-                  <button
-                    className={"icon " + (recording ? "danger" : "")}
-                    aria-label="语音输入"
-                    onClick={mic}
-                  >
-                    <Mic />
-                  </button>
-                  {loading === "send" && !current ? (
-                    <button
-                      className="send"
-                      aria-label="停止生成"
-                      onClick={() => abort.current?.abort()}
-                    >
-                      <Square fill="white" size={15} />
-                    </button>
-                  ) : (
-                    <button
-                      className={"send " + (draft.trim() ? "filled" : "")}
-                      aria-label="发送"
-                      disabled={!draft.trim() || waiting || !ready}
-                      onClick={() => send()}
-                    >
-                      <ArrowUp />
-                    </button>
-                  )}
+                  </div>
                 </div>
+                {home && (
+                  <div className="ideas row">
+                    {subjects.map((s, i) => (
+                      <button key={s} className="row" onClick={() => send(s)}>
+                        {i === 0 ? <Heart /> : i === 1 ? <Sun /> : <Mountain />}
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-            </div>
-            {home && (
-              <div className="ideas row">
-                {subjects.map((s, i) => (
-                  <button key={s} className="row" onClick={() => send(s)}>
-                    {i === 0 ? <Heart /> : i === 1 ? <Sun /> : <Mountain />}
-                    {s}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-        <footer>
-          <LockKeyhole />
-          {current
-            ? "好友私聊 · Mori 不会自动读取聊天内容"
-            : "你和 Mori 的私聊不会分享给其他用户"}
-        </footer>
+            </section>
+            <footer>
+              <LockKeyhole />
+              {current
+                ? "好友私聊 · Mori 不会自动读取聊天内容"
+                : "你和 Mori 的私聊不会分享给其他用户"}
+            </footer>
+          </>
+        )}
       </main>
       {notice && !modal && (
         <div role="status" className="toast">
@@ -1148,6 +1261,20 @@ function Workspace({
       )}
       {modal && (
         <Modal close={() => open("")} title={titles[modal]}>
+          {modal === "key" && !token && hasDevice && (
+            <button
+              className="secondary wide"
+              onClick={() => work("device", () => device(false))}
+            >
+              恢复本机求职身份
+            </button>
+          )}
+          {modal === "key" && token && !key && (
+            <p>
+              当前使用本机身份。连接 DeepSeek
+              将切换到另一个账号，好友和对话不会迁移。可在退出后恢复本机身份。
+            </p>
+          )}
           {modal === "key" &&
             (!key ? (
               <form
@@ -1217,10 +1344,19 @@ function Workspace({
                 <div>
                   <b>{me.name}</b>
                   <small>
-                    {key ? "私人空间" : "体验模式 · 所有联系人均为虚构"}
+                    {key
+                      ? "私人空间"
+                      : token
+                        ? "本机身份 · 清除本机数据将无法恢复"
+                        : "体验模式 · 所有联系人均为虚构"}
                   </small>
                 </div>
               </div>
+              {token && !key && (
+                <button className="item" onClick={() => sign(null)}>
+                  退出本机身份
+                </button>
+              )}
               <button className="item" onClick={() => open("key")}>
                 <KeyRound />
                 {key ? "管理 DeepSeek" : "连接 DeepSeek"}
@@ -1285,7 +1421,7 @@ function Workspace({
           {modal === "friends" && (
             <>
               <p>
-                {key
+                {token
                   ? "双方同意后，好友会出现在这里。"
                   : "这些是模拟好友，连接 DeepSeek 即可切换到真人模式。"}
               </p>
@@ -1299,10 +1435,20 @@ function Workspace({
           {modal === "card" && (
             <>
               <p>
-                {key
-                  ? "仅以下内容将用于匹配。请使用昵称，别留下联系方式。"
-                  : "体验模式 · 试着编辑你的兴趣，看看 Mori 会介绍谁。"}
+                {goal
+                  ? token
+                    ? "这会更新你在本站的匹配卡。请检查昵称、简介和标签，确认后才会展示给其他用户。"
+                    : "确认后将用本机身份发布真实匹配卡。凭证保存在当前浏览器，清除后无法恢复。重新进入时可从「连接 DeepSeek」恢复本机身份。已有 Key 账号请先连接，避免创建新身份。"
+                  : token
+                    ? "仅以下内容将用于匹配。请使用昵称，别留下联系方式。"
+                    : "体验模式 · 试着编辑你的兴趣，看看 Mori 会介绍谁。"}
               </p>
+              {goal && (
+                <p className="hint">
+                  请勿公开姓名、学号、联系方式或完整简历。本站未核验学籍。匹配卡可被其他用户用于
+                  AI 推荐和破冰。
+                </p>
+              )}
               <div className="row avatars">
                 {Array.from({ length: 8 }, (_, i) => (
                   <button
@@ -1333,7 +1479,7 @@ function Workspace({
                   onChange={(e) => edit({ ...form, bio: e.target.value })}
                 />
               </label>
-              {!current && (messages.length > 0 || draft.trim()) && (
+              {!goal && !current && (messages.length > 0 || draft.trim()) && (
                 <button
                   className="textBtn row"
                   disabled={waiting}
@@ -1371,8 +1517,11 @@ function Workspace({
                 <button className="secondary">添加</button>
               </form>
               <div className="actions">
-                <button className="secondary" onClick={() => open("match")}>
-                  返回匹配
+                <button
+                  className="secondary"
+                  onClick={() => open(goal ? "" : "match")}
+                >
+                  {goal ? "取消" : "返回匹配"}
                 </button>
                 <button
                   className="primary"
@@ -1380,7 +1529,11 @@ function Workspace({
                   onClick={() => save()}
                 >
                   {loading === "save" && btnWait}
-                  {key ? "确认公开并匹配" : "模拟匹配"}
+                  {token
+                    ? "确认公开并匹配"
+                    : goal
+                      ? "用本机身份发布"
+                      : "模拟匹配"}
                 </button>
               </div>
             </>
@@ -1389,7 +1542,7 @@ function Workspace({
             <>
               <div className="row between matchStatus">
                 <small>
-                  {!key
+                  {!token
                     ? "体验模式 · 虚构推荐"
                     : !feed.active
                       ? "未开启匹配"
@@ -1497,7 +1650,7 @@ function Workspace({
                     暂停匹配
                   </button>
                 )}
-                {!key && (
+                {!token && (
                   <button className="textBtn" onClick={() => open("key")}>
                     连接 DeepSeek 认识真人
                   </button>

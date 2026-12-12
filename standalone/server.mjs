@@ -7,6 +7,7 @@ import { handle } from "../lib/social.ts";
 const root = resolve("dist");
 const db = database(process.env.MORI_DB || "mori.sqlite");
 const types = {
+  ".json": "application/json; charset=utf-8",
   ".html": "text/html; charset=utf-8",
   ".svg": "image/svg+xml",
   ".js": "text/javascript; charset=utf-8",
@@ -44,7 +45,9 @@ export const server = createServer(async (req, res) => {
     }
     const name = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
     if (
-      !/^(index\.html|favicon\.svg|assets\/[a-zA-Z0-9_.-]+)$/.test(name) ||
+      !/^(index\.html|favicon\.svg|jobs\.json|assets\/[a-zA-Z0-9_.-]+)$/.test(
+        name,
+      ) ||
       req.method !== "GET"
     ) {
       res.writeHead(404).end();
@@ -56,7 +59,11 @@ export const server = createServer(async (req, res) => {
         "Content-Type": types[extname(name)] || "application/octet-stream",
       })
       .end(data);
-  } catch {
+  } catch (err) {
+    if (err.code === "ENOENT") {
+      res.writeHead(404).end();
+      return;
+    }
     res.writeHead(500).end("Request failed");
   }
 });

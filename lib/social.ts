@@ -182,6 +182,11 @@ export async function handle(req: Request, db: Store) {
               : "new",
         } as Person;
       })
+      .filter(
+        (p) =>
+          p.state !== "new" ||
+          p.tags.includes("求职搭子") === card.tags.includes("求职搭子"),
+      )
       .sort((a, b) => affinity(card, b) - affinity(card, a));
     return reply({
       card,
