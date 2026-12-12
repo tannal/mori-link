@@ -1,2 +1,38 @@
-# mori-link
-Private AI chat and mutual introductions with your own DeepSeek key. Self-hosted, built with React, TypeScript and SQLite.
+# Mori Link
+
+Mori 是一个自托管的 AI 交友应用。先和助手私聊，决定哪些兴趣可以分享，再让 Mori 为你推荐聊天对象。双方都同意后才会开启一对一会话。开场白是一份可编辑的草稿，发送权留给用户。
+
+## 本地运行
+
+使用 Node.js 24.12 或更高版本。SQLite 由 Node 提供，不需要单独的数据库服务。
+
+```sh
+git clone https://github.com/tannal/mori-link.git
+cd mori-link
+npm ci
+npm run check
+npm test
+npm run build
+npm start
+```
+
+打开 [http://127.0.0.1:3000](http://127.0.0.1:3000)。修改前端后重新构建。可用 HOST、PORT、MORI_DB 配置监听地址、端口和数据库路径，默认只监听本机，数据库为当前目录的 mori.sqlite。多人使用时请把同一个实例放在 HTTPS 反向代理之后，持久化数据库目录。Web Crypto 需要安全上下文。
+
+## 试用流程
+
+1. 未接入模型时，首页使用本地规则、虚构的朋友和模拟回复。点击「同频匹配」接受一条模拟邀请，无需付费。
+2. 点击「连接 DeepSeek」，在页面中输入自己单独申请的 [DeepSeek Key](https://platform.deepseek.com/api_keys)。可选 deepseek-flash 和 deepseek-v4-pro。首次请求模型时才检验 Key，费用从自己的账户扣除。
+3. 在私人对话中点击「帮我匹配」，可以从最近的发言和草稿生成兴趣简介。检查昵称、介绍和标签后再确认公开。已加入匹配的其他用户可看到卡片。
+4. 两个用户需在同一个站点使用不同 Key，分别发布匹配卡。点击「让 Mori 帮我挑」可选用模型对候选人排序。对方收到邀请并接受后，两边都会出现聊天入口。空列表说明当前没有合适的其他在线档案。
+5. 「帮我破冰」只使用双方匹配卡。好友对话不会自动交给模型。可在右上角结束并屏蔽对方，或在匹配窗口暂停曝光。跳过是永久操作，暂停匹配会保留已有好友。
+
+## 实现与信任边界
+
+- React + TypeScript + Vite。app/page.tsx 负责工作区，lib/agent.ts 处理模型调用和本地体验，lib/social.ts 是 SQLite 和 D1 可共用的请求处理器。standalone/server.mjs 提供单机 HTTP 服务。服务端按共同兴趣和简介重合度初筛，客户端可让模型在候选卡中挑选并说明理由。消息通过轮询同步，界面展示最近 100 条。
+- 浏览器直接请求 [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/)，请求会包含最近最多 24 条上下文。原始 Key 放在页面内存里，刷新后需重输。网络或 CORS 阻止直连时会提示失败，没有代理回退。请只在你信任的前端上使用专用、限额的 Key，浏览器扩展或被篡改的页面仍可能读取密钥。
+- 身份是浏览器用 Key、站点来源和 HKDF-SHA256 派生的持有者凭证。服务器存储凭证的 SHA-256 摘要及独立的随机公开 ID。代理须避免记录 X-Mori-Token 请求头。该凭证不证明 DeepSeek 账户有效或用户真实。更换 Key 或域名会切换身份，泄露 Key 或派生凭证可导致账户被冒用，撤销模型 Key 不会注销对应社交身份。没有身份找回机制。
+- 接入模型后的 AI 私聊用独立派生的 AES-GCM 密钥加密后保存到本机浏览器。体验数据以明文存储在浏览器。语音输入使用浏览器语音识别，可能由浏览器厂商处理音频。
+- 确认发布的卡片、选择和好友消息在服务器明文保存。公开卡片可能被参与匹配的其他用户发给 DeepSeek。消息没有端到端加密，屏蔽会阻止后续访问，不会擦除数据库。上线前应补充身份恢复、凭证轮换、速率限制、举报审核、数据导出和删除机制。此版适合可信小组试用。
+- 测试使用独立的临时身份、内存 SQLite 数据库与模拟的 DeepSeek 响应，无需真实 API Key。
+
+MIT License
